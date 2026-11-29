@@ -1755,3 +1755,188 @@
   </script>
 </body>
 </html>
+<!-- Вывод терминала -->
+<div class="tty-out" id="tty-out" aria-live="polite"></div>
+
+<!-- Док камеры (скрыт до команды cam) -->
+<div class="cam-dock" id="cam-dock">
+  <div class="cam-bar">
+    <span class="c-cyan" id="cam-bar-title">[CAM:ACTIVE]</span>
+    <div style="display:flex;gap:4px;">
+      <button class="key k-cyan" type="button" data-exec="cam flip">FLIP</button>
+      <button class="key" type="button" data-exec="cam torch">TORCH</button>
+      <button class="key k-red" type="button" data-exec="cam stop">STOP</button>
+    </div>
+  </div>
+  <div class="cam-body">
+    <video id="cam-video" playsinline muted autoplay></video>
+    <div class="cam-telemetry" id="cam-telemetry">INIT...</div>
+  </div>
+</div>
+
+<!-- Клавиши быстрого доступа -->
+<div class="keybar" id="keybar">
+  <button class="key k-red" type="button" data-key="CTRLC">^C</button>
+  <button class="key" type="button" data-key="TAB">TAB</button>
+  <button class="key" type="button" data-key="UP">↑</button>
+  <button class="key" type="button" data-key="DOWN">↓</button>
+  <button class="key k-cyan" type="button" data-exec="help">help</button>
+  <button class="key" type="button" data-exec="fetch">fetch</button>
+  <button class="key" type="button" data-exec="audit">audit</button>
+  <button class="key" type="button" data-exec="top">top</button>
+  <button class="key" type="button" data-exec="cam">cam</button>
+  <button class="key k-cyan" type="button" data-exec="location">location</button> <!-- Новая функция -->
+  <button class="key" type="button" data-exec="pixels">pixels</button>
+  <button class="key" type="button" data-exec="touch">touch</button>
+  <button class="key" type="button" data-exec="clear">clear</button>
+</div>
+
+<!-- Командная строка -->
+<form class="cmd-row" id="cmd-form" autocomplete="off">
+  <span class="prompt" id="prompt-label">root@device:~#</span>
+  <input
+    class="cmd-input"
+    id="cmd-input"
+    type="text"
+    spellcheck="false"
+    autocapitalize="off"
+    autocorrect="off"
+    autofocus
+  >
+</form>
+
+<!-- Оверлей: битые пиксели -->
+<div id="pixel-overlay" role="dialog">
+  <div class="ov-hud">
+    <span id="pixel-label">R [1/10] TAP=NEXT</span>
+    <button class="key k-red" type="button" id="btn-pixel-exit">EXIT</button>
+  </div>
+</div>
+
+<!-- Оверлей: тачскрин -->
+<div id="touch-overlay" role="dialog">
+  <canvas id="touch-canvas"></canvas>
+  <div class="touch-bar">
+    <div class="touch-pill" id="touch-stat">PTS:0 MAX:0</div>
+    <div class="touch-acts">
+      <button class="key" type="button" id="btn-touch-clear">CLR</button>
+      <button class="key k-red" type="button" id="btn-touch-exit">EXIT</button>
+    </div>
+  </div>
+</div>
+
+<!-- Оверлей: местоположение -->
+<div id="location-overlay" role="dialog">
+  <div class="ov-hud">
+    <span id="location-label">GPS: [0.000, 0.000] ACC: 0m</span>
+    <button class="key k-red" type="button" id="btn-location-exit">EXIT</button>
+  </div>
+</div>
+
+<script>
+  (function () {
+    "use strict";
+
+    /* =========================================================
+       1. CORE STATE & EVENT HOOKS (RAM-ONLY)
+    ========================================================= */
+    const MAX_LINES = 240;
+    const MAX_HIST = 50;
+
+    // Новая функция для отслеживания местоположения
+    let locationWatchId = null; // Для хранения ID наблюдателя за геолокацией
+
+    function startLocationTracking() {
+      const locationOverlay = document.getElementById('location-overlay');
+      const locationLabel = document.getElementById('location-label');
+
+      if (!navigator.geolocation) {
+        locationLabel.textContent = "GPS: Not supported";
+        return;
+      }
+
+      // Показать оверлей при старте
+      locationOverlay.style.display = 'block';
+
+      const successCallback = (position) => {
+        const lat = position.coords.latitude.toFixed(3);
+        const lon = position.coords.longitude.toFixed(3);
+        const acc = position.coords.accuracy.toFixed(0);
+        locationLabel.textContent = `GPS: [${lat}, ${lon}] ACC: ${acc}m`;
+      };
+
+      const errorCallback = (error) => {
+        let errorMsg = "GPS: Error";
+        switch(error.code) {
+          case error.PERMISSION_DENIED:
+            errorMsg += " - Permission denied";
+            break;
+          case error.POSITION_UNAVAILABLE:
+            errorMsg += " - Position unavailable";
+            break;
+          case error.TIMEOUT:
+            errorMsg += " - Timeout";
+            break;
+          default:
+            errorMsg += " - Unknown error";
+            break;
+        }
+        locationLabel.textContent = errorMsg;
+      };
+
+      // Запуск отслеживания с опцией высокой точности
+      locationWatchId = navigator.geolocation.watchPosition(
+        successCallback,
+        errorCallback,
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      );
+    }
+
+    function stopLocationTracking() {
+      const locationOverlay = document.getElementById('location-overlay');
+      if (locationWatchId !== null) {
+        navigator.geolocation.clearWatch(locationWatchId);
+        locationWatchId = null;
+      }
+      // Скрыть оверлей
+      locationOverlay.style.display = 'none';
+    }
+
+    // Обработчики команд
+    document.addEventListener('click', function(e) {
+      const exec = e.target.getAttribute('data-exec');
+      if (exec === 'location') {
+        startLocationTracking();
+      } else if (e.target.id === 'btn-location-exit' || e.target.id === 'btn-pixel-exit' || e.target.id === 'btn-touch-exit') {
+        // Закрытие оверлеев
+        const overlay = e.target.closest('[role="dialog"]');
+        if (overlay) {
+          overlay.style.display = 'none';
+        }
+      } else if (e.target.type === 'button' && e.target.dataset.key === 'CTRLC') {
+        // Обработка ^C, можно добавить логику для остановки процессов
+        console.log("Ctrl+C pressed - stopping location tracking");
+        stopLocationTracking();
+      }
+    });
+
+    // Инициализация камеры (если нужно)
+    document.addEventListener('DOMContentLoaded', function() {
+      const video = document.getElementById('cam-video');
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({video: true})
+          .then(stream => {
+            video.srcObject = stream;
+          })
+          .catch(err => {
+            console.error("Ошибка доступа к камере:", err);
+            const telemetry = document.getElementById('cam-telemetry');
+            if (telemetry) telemetry.textContent = "CAM ERROR";
+          });
+      } else {
+        console.error("getUserMedia не поддерживается");
+      }
+    });
+
+  })();
+</script>
