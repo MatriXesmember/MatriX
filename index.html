@@ -1,4 +1,862 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>root@tty0:~#</title>
+  <style>
+    :root {
+      --bg: #020503;
+      --bg-bar: #061009;
+      --border: #123820;
+      --border-hi: #1f733e;
+      --g: #00ff66;
+      --g-dim: #1d9e52;
+      --g-dark: #135c31;
+      --amber: #ffcc00;
+      --red: #ff3b3b;
+      --cyan: #00e5ff;
+      --white: #e6fff0;
+      --font: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
 
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--g);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.42;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body.crt::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 400;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.18) 0px,
+        rgba(0, 0, 0, 0.18) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    }
+
+    .tty-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      height: 100dvh;
+      width: 100%;
+    }
+
+    /* Верхняя системная строка (tmux-стиль) */
+    .tty-status {
+      flex: 0 0 auto;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border-hi);
+      padding: 5px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .tty-status::-webkit-scrollbar { display: none; }
+    .st-group { display: flex; gap: 10px; align-items: center; }
+    .st-hi { color: var(--g); font-weight: 700; text-shadow: 0 0 6px rgba(0, 255, 102, 0.4); }
+    .st-dim { color: var(--g-dim); }
+    .st-warn { color: var(--amber); }
+    .st-err { color: var(--red); }
+    .st-cyan { color: var(--cyan); }
+
+    /* Основной буфер терминала */
+    .tty-out {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      word-break: break-word;
+    }
+
+    .line {
+      white-space: pre-wrap;
+      font-size: 12.5px;
+    }
+
+    .c-g { color: var(--g); }
+    .c-dim { color: var(--g-dim); }
+    .c-dark { color: var(--g-dark); }
+    .c-cyan { color: var(--cyan); }
+    .c-warn { color: var(--amber); }
+    .c-err { color: var(--red); }
+    .c-cmd { color: var(--white); font-weight: 700; }
+
+    /* Встроенный блок камеры (появляется только по команде cam) */
+    .cam-dock {
+      display: none;
+      flex: 0 0 auto;
+      border-top: 1px solid var(--border-hi);
+      background: #000;
+    }
+
+    .cam-dock.open { display: block; }
+
+    .cam-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      flex-wrap: wrap;
+    }
+
+    .cam-body {
+      display: flex;
+      align-items: stretch;
+      max-height: 190px;
+    }
+
+    #cam-video {
+      width: 52%;
+      max-height: 190px;
+      object-fit: contain;
+      background: #000;
+      display: block;
+    }
+
+    .cam-telemetry {
+      width: 48%;
+      padding: 6px 8px;
+      font-size: 11px;
+      white-space: pre-wrap;
+      overflow-y: auto;
+      border-left: 1px solid var(--border);
+      background: #030804;
+      color: var(--g);
+    }
+
+    /* Нижняя панель Termux-клавиш */
+    .keybar {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 4px;
+      padding: 5px 8px;
+      background: var(--bg-bar);
+      border-top: 1px solid var(--border);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .keybar::-webkit-scrollbar { display: none; }
+
+    .key {
+      flex: 0 0 auto;
+      font-family: var(--font);
+      font-size: 11px;
+      color: var(--g);
+      background: #041008;
+      border: 1px solid var(--border-hi);
+      padding: 4px 8px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .key:active { background: var(--g); color: #000; }
+    .key.k-red { color: var(--red); border-color: rgba(255, 59, 59, 0.55); }
+    .key.k-cyan { color: var(--cyan); border-color: rgba(0, 229, 255, 0.5); }
+
+    /* Строка ввода */
+    .cmd-row {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      background: #010402;
+      border-top: 1px solid var(--border-hi);
+    }
+
+    .prompt {
+      color: var(--g);
+      font-weight: 700;
+      white-space: nowrap;
+      text-shadow: 0 0 6px rgba(0, 255, 102, 0.35);
+    }
+
+    .cmd-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--white);
+      font-family: var(--font);
+      font-size: 13.5px;
+      caret-color: var(--g);
+    }
+
+    /* Полноэкранный тест пикселей */
+    #pixel-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #pixel-overlay.open { display: block; }
+
+    .ov-hud {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.82);
+      border: 1px solid var(--g);
+      color: var(--g);
+      padding: 6px 10px;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+      z-index: 10000;
+    }
+
+    /* Полноэкранный тест тачскрина */
+    #touch-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9998;
+      background: #020503;
+      touch-action: none;
+    }
+
+    #touch-overlay.open { display: block; }
+    #touch-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
+    .touch-bar {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      z-index: 10001;
+    }
+
+    .touch-pill {
+      background: rgba(0, 0, 0, 0.82);
+      border: 1px solid var(--border-hi);
+      padding: 4px 8px;
+      font-size: 11px;
+      pointer-events: auto;
+    }
+
+    .touch-acts { display: flex; gap: 5px; pointer-events: auto; }
+  </style>
+</head>
+<body class="crt">
+  <div class="tty-shell">
+    <!-- Статус-бар -->
+    <div class="tty-status">
+      <div class="st-group">
+        <span class="st-hi" id="st-tty">[TTY0:root]</span>
+        <span class="st-dim" id="st-ctx">CTX:--</span>
+        <span class="st-cyan" id="st-hz">HZ:--</span>
+        <span class="st-dim" id="st-fps">FPS:--</span>
+      </div>
+      <div class="st-group">
+        <span class="st-dim" id="st-net">NET:--</span>
+        <span class="st-dim" id="st-bat">BAT:--</span>
+        <span class="st-dim" id="st-clk">00:00:00</span>
+      </div>
+    </div>
+
+    <!-- Вывод терминала -->
+    <div class="tty-out" id="tty-out" aria-live="polite"></div>
+
+    <!-- Док камеры (скрыт до команды cam) -->
+    <div class="cam-dock" id="cam-dock">
+      <div class="cam-bar">
+        <span class="c-cyan" id="cam-bar-title">[CAM:ACTIVE]</span>
+        <div style="display:flex;gap:4px;">
+          <button class="key k-cyan" type="button" data-exec="cam flip">FLIP</button>
+          <button class="key" type="button" data-exec="cam torch">TORCH</button>
+          <button class="key k-red" type="button" data-exec="cam stop">STOP</button>
+        </div>
+      </div>
+      <div class="cam-body">
+        <video id="cam-video" playsinline muted autoplay></video>
+        <div class="cam-telemetry" id="cam-telemetry">INIT...</div>
+      </div>
+    </div>
+
+    <!-- Клавиши быстрого доступа -->
+    <div class="keybar" id="keybar">
+      <button class="key k-red" type="button" data-key="CTRLC">^C</button>
+      <button class="key" type="button" data-key="TAB">TAB</button>
+      <button class="key" type="button" data-key="UP">↑</button>
+      <button class="key" type="button" data-key="DOWN">↓</button>
+      <button class="key k-cyan" type="button" data-exec="help">help</button>
+      <button class="key" type="button" data-exec="fetch">fetch</button>
+      <button class="key" type="button" data-exec="audit">audit</button>
+      <button class="key" type="button" data-exec="top">top</button>
+      <button class="key" type="button" data-exec="cam">cam</button>
+      <button class="key" type="button" data-exec="pixels">pixels</button>
+      <button class="key" type="button" data-exec="touch">touch</button>
+      <button class="key" type="button" data-exec="clear">clear</button>
+    </div>
+
+    <!-- Командная строка -->
+    <form class="cmd-row" id="cmd-form" autocomplete="off">
+      <span class="prompt" id="prompt-label">root@device:~#</span>
+      <input
+        class="cmd-input"
+        id="cmd-input"
+        type="text"
+        spellcheck="false"
+        autocapitalize="off"
+        autocorrect="off"
+        autofocus
+      >
+    </form>
+  </div>
+
+  <!-- Оверлей: битые пиксели -->
+  <div id="pixel-overlay" role="dialog">
+    <div class="ov-hud">
+      <span id="pixel-label">R [1/10] TAP=NEXT</span>
+      <button class="key k-red" type="button" id="btn-pixel-exit">EXIT</button>
+    </div>
+  </div>
+
+  <!-- Оверлей: тачскрин -->
+  <div id="touch-overlay" role="dialog">
+    <canvas id="touch-canvas"></canvas>
+    <div class="touch-bar">
+      <div class="touch-pill" id="touch-stat">PTS:0 MAX:0</div>
+      <div class="touch-acts">
+        <button class="key" type="button" id="btn-touch-clear">CLR</button>
+        <button class="key k-red" type="button" id="btn-touch-exit">EXIT</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =========================================================
+         1. CORE STATE & EVENT HOOKS (RAM-ONLY)
+      ========================================================= */
+      const MAX_LINES = 240;
+      const MAX_HIST = 50;
+
+      const HookBus = {
+        status: Object.create(null),
+        verbose: true,
+        set: function (name, st) { this.status[name] = st; },
+        emit: function (tag, msg, cls) {
+          if (this.verbose) println("[" + ts() + "] [HOOK:" + tag + "] " + msg, cls || "c-dim");
+        }
+      };
+
+      const S = {
+        isRoot: true,
+        bootAt: Date.now(),
+        history: [],
+        histIdx: -1,
+        rafId: null,
+        fps: 0,
+        estHz: 0,
+        jank: 0,
+        gpu: null,
+        bat: null,
+        batStart: null,
+        batStartAt: Date.now(),
+        benching: false,
+        benchRes: "N/A",
+        // Live streams
+        watchTimer: null,
+        watchNode: null,
+        camStream: null,
+        camFacing: "environment",
+        camTorch: false,
+        camTimer: null,
+        camStats: null,
+        imuOn: false,
+        imuTicks: 0,
+        imuNode: null,
+        micStream: null,
+        micCtx: null,
+        micRaf: null,
+        micNode: null,
+        maxTouch: 0
+      };
+
+      function $(id) { return document.getElementById(id); }
+      function safeErr(e) { return e && typeof e.message === "string" ? e.message : String(e || "ERR"); }
+
+      function ts() {
+        const d = new Date();
+        const p = function (n) { return n < 10 ? "0" + n : "" + n; };
+        return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
+
+      function fmtBytes(b) {
+        if (typeof b !== "number" || !isFinite(b) || b < 0) return "N/A";
+        if (b < 1024) return Math.round(b) + "B";
+        const u = ["B", "KB", "MB", "GB", "TB"];
+        const i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), u.length - 1);
+        return (b / Math.pow(1024, i)).toFixed(i >= 3 ? 2 : 1) + u[i];
+      }
+
+      function fmtDur(sec) {
+        if (typeof sec !== "number" || !isFinite(sec) || sec <= 0) return "N/A";
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        return h > 0 ? h + "h" + m + "m" : m + "m";
+      }
+
+      function bar(pct, len) {
+        const w = len || 20;
+        if (typeof pct !== "number" || !isFinite(pct)) return "[" + "-".repeat(w) + "] --%";
+        const c = Math.max(0, Math.min(100, Math.round(pct)));
+        const f = Math.round((c / 100) * w);
+        return "[" + "#".repeat(f) + ".".repeat(w - f) + "] " + c + "%";
+      }
+
+      function padR(str, n) {
+        const s = String(str);
+        return s.length >= n ? s : s + " ".repeat(n - s.length);
+      }
+
+      function println(text, cls) {
+        const out = $("tty-out");
+        if (!out) return null;
+        const div = document.createElement("div");
+        div.className = "line " + (cls || "c-g");
+        div.textContent = String(text);
+        out.appendChild(div);
+        while (out.childNodes.length > MAX_LINES) out.removeChild(out.firstChild);
+        out.scrollTop = out.scrollHeight;
+        return div;
+      }
+
+      function printBlock(lines, cls) {
+        for (let i = 0; i < lines.length; i++) println(lines[i], cls);
+      }
+
+      function updatePrompt() {
+        const p = S.isRoot ? "root@device:~#" : "user@device:~$";
+        $("prompt-label").textContent = p;
+        $("st-tty").textContent = S.isRoot ? "[TTY0:root]" : "[TTY0:user]";
+      }
+
+      /* =========================================================
+         2. HARDWARE & SYSTEM PROBES
+      ========================================================= */
+      function probeGPU() {
+        if (S.gpu) return S.gpu;
+        const g = { renderer: "N/A", vendor: "N/A", webgl2: false, maxTex: 0, sw: false };
+        try {
+          const c = document.createElement("canvas");
+          let gl = c.getContext("webgl2");
+          if (gl) g.webgl2 = true;
+          else gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+          if (gl) {
+            g.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0;
+            const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+            if (dbg) {
+              g.renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "N/A");
+              g.vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || "N/A");
+            } else {
+              g.renderer = String(gl.getParameter(gl.RENDERER) || "N/A");
+            }
+            const lose = gl.getExtension("WEBGL_lose_context");
+            if (lose) lose.loseContext();
+          }
+        } catch (_) {}
+        g.sw = /SwiftShader|llvmpipe|Software|Basic Render|Microsoft Basic/i.test(g.renderer);
+        S.gpu = g;
+        return g;
+      }
+
+      function inferSoC(renderer, cores) {
+        const r = String(renderer || "");
+        const db = [
+          [/Adreno.*830/i, "Qualcomm Snapdragon 8 Elite"],
+          [/Adreno.*750/i, "Qualcomm Snapdragon 8 Gen 3"],
+          [/Adreno.*740/i, "Qualcomm Snapdragon 8 Gen 2"],
+          [/Adreno.*735/i, "Qualcomm Snapdragon 8s Gen 3"],
+          [/Adreno.*732/i, "Qualcomm Snapdragon 7+ Gen 3"],
+          [/Adreno.*730/i, "Qualcomm Snapdragon 8/8+ Gen 1"],
+          [/Adreno.*725/i, "Qualcomm Snapdragon 7+ Gen 2"],
+          [/Adreno.*720/i, "Qualcomm Snapdragon 7 Gen 3"],
+          [/Adreno.*710/i, "Qualcomm Snapdragon 7s Gen 2 / 6 Gen 1"],
+          [/Adreno.*660/i, "Qualcomm Snapdragon 888/888+"],
+          [/Adreno.*650/i, "Qualcomm Snapdragon 865/870"],
+          [/Adreno.*642L/i, "Qualcomm Snapdragon 778G/782G"],
+          [/Adreno.*640/i, "Qualcomm Snapdragon 855/855+"],
+          [/Adreno.*630/i, "Qualcomm Snapdragon 845"],
+          [/Adreno.*619/i, "Qualcomm Snapdragon 695/750G/480"],
+          [/Adreno.*618/i, "Qualcomm Snapdragon 720G/730G/732G"],
+          [/Adreno.*616/i, "Qualcomm Snapdragon 710/712"],
+          [/Adreno.*612/i, "Qualcomm Snapdragon 675/678"],
+          [/Adreno.*610/i, "Qualcomm Snapdragon 662/665/680/685"],
+          [/Adreno.*540/i, "Qualcomm Snapdragon 835"],
+          [/Adreno.*512/i, "Qualcomm Snapdragon 660"],
+          [/Adreno.*506/i, "Qualcomm Snapdragon 625/626/632"],
+          [/Immortalis-G925/i, "MediaTek Dimensity 9400"],
+          [/Immortalis-G720/i, "MediaTek Dimensity 9300/9300+"],
+          [/Immortalis-G715/i, "MediaTek Dimensity 9200 / Tensor G3"],
+          [/Mali-G720/i, "MediaTek Dimensity 8300 / Exynos 1580"],
+          [/Mali-G715/i, "Google Tensor G3/G4 / Dimensity"],
+          [/Mali-G710/i, "Google Tensor G2 / Dimensity 9000/8200"],
+          [/Mali-G615/i, "MediaTek Dimensity 8300/8350"],
+          [/Mali-G610/i, "MediaTek Dimensity 8000/8100/7200"],
+          [/Mali-G78/i, "Exynos 2100 / Tensor G1 / Kirin 9000"],
+          [/Mali-G77/i, "Dimensity 1000-1200 / Exynos 990"],
+          [/Mali-G76/i, "Helio G90T/G95 / Kirin 980 / Exynos 9820"],
+          [/Mali-G68/i, "Exynos 1280/1380 / Dimensity 900-1080"],
+          [/Mali-G57/i, "Helio G99 / Dimensity 700-6080 / Unisoc T6xx"],
+          [/Mali-G52/i, "Helio G80/G85/G88 / Unisoc"],
+          [/Xclipse 940/i, "Samsung Exynos 2400"],
+          [/Xclipse 920/i, "Samsung Exynos 2200"],
+          [/Xclipse 530/i, "Samsung Exynos 1480"],
+          [/Maleoon 910/i, "HiSilicon Kirin 9000S/9010"],
+          [/PowerVR/i, "MediaTek Helio (PowerVR)"],
+          [/Apple GPU/i, "Apple Silicon (A/M-series)"],
+          [/SwiftShader|llvmpipe|Software/i, "SW_RENDERER_FALLBACK"],
+          [/Adreno/i, "Qualcomm Snapdragon (Adreno)"],
+          [/Mali|Immortalis/i, "ARM SoC (Mali/Immortalis)"],
+          [/NVIDIA|GeForce|RTX|GTX/i, "x86/NVIDIA"],
+          [/AMD|Radeon/i, "x86/AMD"],
+          [/Intel/i, "x86/Intel"]
+        ];
+        for (let i = 0; i < db.length; i++) {
+          if (db[i][0].test(r)) return db[i][1];
+        }
+        return cores ? "UNKNOWN_SOC (" + cores + "C)" : "N/A";
+      }
+
+      async function getOSData() {
+        const ua = navigator.userAgent || "";
+        let os = "UNKNOWN", ver = "", model = navigator.platform || "N/A", arch = "N/A";
+
+        if (/Android/i.test(ua)) {
+          os = "Android";
+          const m = ua.match(/Android\s+([0-9.]+)/i);
+          if (m) ver = m[1];
+        } else if (/iPhone|iPad|iPod/i.test(ua)) {
+          os = "iOS";
+          const m = ua.match(/OS\s+([0-9_]+)/i);
+          if (m) ver = m[1].replace(/_/g, ".");
+        } else if (/Windows NT/i.test(ua)) {
+          os = "Windows";
+          const m = ua.match(/Windows NT\s+([0-9.]+)/i);
+          if (m) ver = m[1];
+        } else if (/Mac OS X/i.test(ua)) {
+          os = "macOS";
+          const m = ua.match(/Mac OS X\s+([0-9_]+)/i);
+          if (m) ver = m[1].replace(/_/g, ".");
+        } else if (/Linux/i.test(ua)) {
+          os = "Linux";
+        }
+
+        if (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === "function") {
+          try {
+            const hi = await navigator.userAgentData.getHighEntropyValues([
+              "platform", "platformVersion", "model", "architecture", "bitness"
+            ]);
+            if (hi.platform) os = hi.platform;
+            if (hi.platformVersion) ver = hi.platformVersion;
+            if (hi.model) model = hi.model;
+            if (hi.architecture) arch = hi.architecture + (hi.bitness ? "_" + hi.bitness + "bit" : "");
+          } catch (_) {}
+        }
+
+        const tz = (typeof Intl !== "undefined" && Intl.DateTimeFormat)
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone : "N/A";
+        return {
+          os: os,
+          ver: ver || "N/A",
+          model: model || "N/A",
+          arch: arch,
+          lang: navigator.language || "N/A",
+          tz: tz,
+          secure: !!window.isSecureContext,
+          proto: location.protocol
+        };
+      }
+
+      function getRAMData() {
+        const devMem = ("deviceMemory" in navigator && typeof navigator.deviceMemory === "number")
+          ? navigator.deviceMemory : null;
+        const mem = (typeof performance !== "undefined" && performance.memory) ? performance.memory : null;
+        const used = mem && typeof mem.usedJSHeapSize === "number" ? mem.usedJSHeapSize : null;
+        const total = mem && typeof mem.totalJSHeapSize === "number" ? mem.totalJSHeapSize : null;
+        const limit = mem && typeof mem.jsHeapSizeLimit === "number" && mem.jsHeapSizeLimit > 0 ? mem.jsHeapSizeLimit : null;
+        const pct = (used !== null && limit !== null) ? (used / limit) * 100 : null;
+
+        let tier = "N/A";
+        if (devMem !== null && devMem >= 8) {
+          tier = (limit && limit >= 3.5 * 1024 * 1024 * 1024) ? "8-16GB+_64BIT" : "8GB+";
+        } else if (devMem !== null) {
+          tier = devMem + "GB";
+        } else if (limit) {
+          tier = limit >= 3.5 * 1024 * 1024 * 1024 ? "EST_8GB+" : "EST_3-6GB";
+        }
+        return { devMem: devMem, used: used, total: total, limit: limit, pct: pct, tier: tier };
+      }
+
+      async function getStorageData() {
+        if (navigator.storage && typeof navigator.storage.estimate === "function") {
+          try {
+            const e = await navigator.storage.estimate();
+            if (e && typeof e.quota === "number" && e.quota > 0) {
+              const u = typeof e.usage === "number" ? e.usage : 0;
+              const free = Math.max(0, e.quota - u);
+              return {
+                ok: true,
+                quota: e.quota,
+                usage: u,
+                free: free,
+                pct: (u / e.quota) * 100,
+                estMin: e.quota * 1.25,
+                estMax: e.quota * 1.65
+              };
+            }
+          } catch (_) {}
+        }
+        return { ok: false };
+      }
+
+      function getConn() {
+        return navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+      }
+
+      function getNetData() {
+        const c = getConn();
+        return {
+          online: navigator.onLine !== false,
+          type: c && c.type ? String(c.type).toUpperCase() : "N/A",
+          eff: c && c.effectiveType ? String(c.effectiveType).toUpperCase() : "N/A",
+          downlink: c && typeof c.downlink === "number" ? c.downlink : null,
+          rtt: c && typeof c.rtt === "number" ? c.rtt : null,
+          saveData: c && typeof c.saveData === "boolean" ? c.saveData : null
+        };
+      }
+
+      function getBatData() {
+        if (!S.bat) return { ok: false };
+        const pct = Math.round((typeof S.bat.level === "number" ? S.bat.level : 0) * 100);
+        if (S.batStart === null) { S.batStart = pct; S.batStartAt = Date.now(); }
+        const diff = pct - S.batStart;
+        const mins = Math.max(1, Math.round((Date.now() - S.batStartAt) / 60000));
+        return {
+          ok: true,
+          pct: pct,
+          charging: !!S.bat.charging,
+          time: S.bat.charging ? fmtDur(S.bat.chargingTime) : fmtDur(S.bat.dischargingTime),
+          delta: (diff > 0 ? "+" : "") + diff + "%/" + mins + "m"
+        };
+      }
+
+      function getDisplayData() {
+        const dpr = window.devicePixelRatio || 1;
+        let gamut = "sRGB";
+        if (window.matchMedia) {
+          if (window.matchMedia("(color-gamut: rec2020)").matches) gamut = "REC2020";
+          else if (window.matchMedia("(color-gamut: p3)").matches) gamut = "DCI-P3";
+        }
+        const hdr = window.matchMedia && window.matchMedia("(dynamic-range: high)").matches ? "HDR" : "SDR";
+        return {
+          logical: screen.width + "x" + screen.height,
+          physical: Math.round(screen.width * dpr) + "x" + Math.round(screen.height * dpr),
+          dpr: Number(dpr).toFixed(2).replace(/\.00$/, ""),
+          depth: (screen.colorDepth || 24) + "bit",
+          hdr: hdr,
+          gamut: gamut,
+          hz: S.estHz ? "~" + S.estHz + "Hz" : "MEASURING",
+          touchPts: typeof navigator.maxTouchPoints === "number" ? navigator.maxTouchPoints : "N/A",
+          orient: (screen.orientation && screen.orientation.type) ? screen.orientation.type : "N/A"
+        };
+      }
+
+      /* =========================================================
+         3. FPS / HZ & STATUS BAR UPDATER
+      ========================================================= */
+      let fpsCnt = 0, fpsTs = 0, prevTs = 0;
+      const deltas = [];
+
+      function snapHz(v) {
+        const s = [60, 75, 90, 120, 144, 165, 240];
+        for (let i = 0; i < s.length; i++) if (Math.abs(v - s[i]) <= 8) return s[i];
+        return Math.round(v);
+      }
+
+      function fpsTick(now) {
+        if (document.hidden) { S.rafId = null; return; }
+        if (!fpsTs) fpsTs = now;
+        if (prevTs) {
+          const dt = now - prevTs;
+          if (dt > 45 && dt < 500) S.jank++;
+          if (deltas.length < 40 && dt > 2 && dt < 50) deltas.push(dt);
+          if (deltas.length === 40 && !S.estHz) {
+            const sr = deltas.slice().sort(function (a, b) { return a - b; });
+            S.estHz = snapHz(1000 / sr[Math.floor(sr.length / 2)]);
+            $("st-hz").textContent = "HZ:~" + S.estHz;
+          }
+        }
+        prevTs = now;
+        fpsCnt++;
+        const el = now - fpsTs;
+        if (el >= 1000) {
+          S.fps = Math.round((fpsCnt * 1000) / el);
+          fpsCnt = 0;
+          fpsTs = now;
+          const fEl = $("st-fps");
+          fEl.textContent = "FPS:" + S.fps;
+          fEl.className = S.fps < 30 ? "st-err" : S.fps < 50 ? "st-warn" : "st-dim";
+        }
+        S.rafId = requestAnimationFrame(fpsTick);
+      }
+
+      function startFPS() {
+        if (S.rafId !== null || typeof requestAnimationFrame !== "function") return;
+        fpsCnt = 0; fpsTs = 0; prevTs = 0;
+        HookBus.set("FPS", "ON");
+        S.rafId = requestAnimationFrame(fpsTick);
+      }
+
+      function stopFPS() {
+        if (S.rafId !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(S.rafId);
+          S.rafId = null;
+        }
+      }
+
+      function updateStatusBar() {
+        const net = getNetData();
+        const bat = getBatData();
+        const ctxEl = $("st-ctx");
+        ctxEl.textContent = window.isSecureContext ? "CTX:SEC" : "CTX:RAW";
+        ctxEl.className = window.isSecureContext ? "st-dim" : "st-warn";
+
+        const nEl = $("st-net");
+        nEl.textContent = net.online ? "NET:" + (net.type !== "N/A" ? net.type : net.eff) : "NET:OFF";
+        nEl.className = net.online ? "st-dim" : "st-err";
+
+        const bEl = $("st-bat");
+        if (bat.ok) {
+          bEl.textContent = "BAT:" + bat.pct + "%" + (bat.charging ? "+" : "");
+          bEl.className = bat.pct <= 15 ? "st-err" : bat.pct <= 35 ? "st-warn" : "st-dim";
+        } else {
+          bEl.textContent = "BAT:N/A";
+          bEl.className = "st-dim";
+        }
+        $("st-clk").textContent = ts();
+      }
+
+      /* =========================================================
+         4. HARDWARE INTERACTIVE MODULES (CAM, IMU, MIC, PIXELS, TOUCH)
+      ========================================================= */
+      const camCvs = document.createElement("canvas");
+      camCvs.width = 160; camCvs.height = 120;
+      const camCtx = camCvs.getContext("2d", { willReadFrequently: true });
+
+      function stopCam(silent) {
+        if (S.camTimer) { clearInterval(S.camTimer); S.camTimer = null; }
+        if (S.camStream) {
+          const tr = S.camStream.getTracks();
+          for (let i = 0; i < tr.length; i++) { try { tr[i].stop(); } catch (_) {} }
+          S.camStream = null;
+        }
+        S.camTorch = false;
+        const v = $("cam-video");
+        if (v) v.srcObject = null;
+        $("cam-dock").classList.remove("open");
+        HookBus.set("CAM", "OFF");
+        if (!silent) println("[CAM] STOPPED", "c-dim");
+      }
+
+      function tickCam() {
+        const v = $("cam-video");
+        if (!v || !camCtx || v.readyState < 2 || !v.videoWidth) return;
+        try {
+          camCtx.drawImage(v, 0, 0, camCvs.width, camCvs.height);
+          const d = camCtx.getImageData(0, 0, camCvs.width, camCvs.height).data;
+          const w = camCvs.width, h = camCvs.height, n = w * h;
+          let rS = 0, gS = 0, bS = 0, yS = 0;
+          const gray = new Float32Array(n);
+          for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+            const r = d[i], g = d[i + 1], b = d[i + 2];
+            rS += r; gS += g; bS += b;
+            const y = 0.299 * r + 0.587 * g + 0.114 * b;
+            gray[p] = y; yS += y;
+          }
+          const avgR = Math.round(rS / n), avgG = Math.round(gS / n), avgB = Math.round(bS / n);
+          const luma = Math.round(yS / n);
+
+          let lSum = 0, lSq = 0, lCnt = 0;
+          for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+              const id = y * w + x;
+              const lap = 4 * gray[id] - gray[id - 1] - gray[id + 1] - gray[id - w] - gray[id + w];
+              lSum += lap; lSq += lap * lap; lCnt++;
+            }
+          }
+          const mL = lSum / lCnt;
+          const sharp = Math.round(Math.max(0, (lSq / lCnt) - mL * mL));
+
+          const flags = [];
+          if (luma < 14) flags.push("DARK_FRAME");
+          else if (luma > 242) flags.push("OVEREXPOSED");
+          if (sharp < 40) flags.push("LOW_FOCUS");
+          if (Math.max(avgR, avgG, avgB) - Math.min(avgR, avgG, avgB) > 75 && luma > 25) flags.push("RGB_SHIFT");
+
+          S.camStats = {
+            res: v.videoWidth + "x" + v.videoHeight,
+            luma: luma,
+            sharp: sharp,
+            rgb: avgR + "/" + avgG + "/" + avgB,
+            flags: flags
+          };
+
+          $("cam-telemetry").textContent = [
+            "RES   : " + S.camStats.res,
+            "LUMA  : " + luma + "/255",
+            "SHARP : " + sharp,
+            "RGB   : " + S.camStats.rgb,
+            "TORCH : " + (S.camTorch ? "ON" : "OFF"),
+            "FLAGS : " + (flags.length ? flags.join(",") : "OK")
+          ].join("\n");
+        } catch (_) {}
+      }
 
       async function startCam(facing) {
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
