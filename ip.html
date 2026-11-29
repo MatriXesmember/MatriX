@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IP и местоположение</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+ body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background:#f8fafc; color:#0f172a; }
+ .card { max-width: 900px; margin: 0 auto; background:white; border-radius:16px; box-shadow:0 4px 20px rgba(0,0,0,.08); padding:16px; }
+ h1 { font-size: 20px; margin-top:0; }
+ button { padding:10px 14px; border-radius:10px; border:0; background:#2563eb; color:white; font-weight:600; cursor:pointer; }
+ pre { white-space:pre-wrap; word-break:break-word; background:#0f172a; color:#e2e8f0; padding:12px; border-radius:12px; min-height:120px; }
+ #map { height:420px; border-radius:12px; margin-top:12px; }
+ .hint { color:#64748b; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="card">
+ <h1>Определение IP и местоположения</h1>
+ <p class="hint">Публичный IP определяется автоматически. Для круга ~100 м браузер попросит разрешить геолокацию.</p>
+ <button id="checkBtn">Проверить сейчас</button>
+ <pre id="output">Нажми «Проверить сейчас» или подожди — проверка запустится сама.</pre>
+ <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const output = document.getElementById('output');
+let map = null;
+let ipLayer = null;
+let geoLayer = null;
+
+function initMap() {
+  if (map) return;
+  map = L.map('map').setView([55.7, 49], 4); // центр России, пока нет данных
+}
+
+function clearLayers() {
+  if (!map) return;
+  [ipLayer, geoLayer].forEach(l => l && map.removeLayer(l));
+  ipLayer = null;
+  geoLayer = null;
+}
+
+function setOutput(text) { output.textContent = text; }
+function appendOutput(text) { output.textContent += text; }
+
+async function checkNow() {
+  const now = new Date();
+  setOutput('Время проверки: ' + now.toLocaleString('ru-RU') + '\nЗапрашиваю публичный IP...');
+  try {
+    const res = await fetch('https://ipwho.is/');
+    if (!res.ok) throw new Error('IP API вернул ошибку ' + res.status);
+    const data = await res.json();
+    if (!data.ip) throw new Error(data.message || 'Не удалось получить IP');
+
+    const place = [data.city, data.region, data.country].filter(Boolean).join(', ');
+    appendOutput('\n\nПубличный IP: ' + data.ip);
+    appendOutput('\nМестоположение по IP: ' + (place || 'не определено'));
+    if (Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) {
+      appendOutput('\nКоординаты по IP: ' + data.latitude + ', ' + data.longitude);
+    }
+    appendOutput('\nВажно: точность только по IP обычно город/район, не 100 м.');
+
+    initMap();
+    clearLayers();
+
+    let ipLatLng = null;
+    if (Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) {
+      ipLatLng = [data.latitude, data.longitude];
+      ipLayer = L.layerGroup().addTo(map);
+      L.marker(ipLatLng).addTo(ipLayer).bindPopup('Оценка по IP');
+      L.circle(ipLatLng, { radius: 1000, color:'#f59e0b', fillColor:'#f59e0b', fillOpacity: 0.2 }).addTo(ipLayer);
+    }
+
+    appendOutput('\n\nЗапрашиваю точную геолокацию (браузер попросит разрешение)...');
+    if (!('geolocation' in navigator)) {
+      appendOutput('\nГеолокация не поддерживается этим браузером.');
+    } else {
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const lat = pos.coords.latitude, lng = pos.coords.longitude;
+          const acc = Math.round(pos.coords.accuracy);
+          appendOutput('\nТочные координаты: ' + lat + ', ' + lng);
+          appendOutput('\nТочность (accuracy): ±' + acc + ' м');
+
+          geoLayer = L.layerGroup().addTo(map);
+          L.marker([lat, lng]).addTo(geoLayer).bindPopup('Точное местоположение');
+          L.circle([lat, lng], { radius: Math.max(acc, 10), color:'#2563eb', fillColor:'#2563eb', fillOpacity: 0.2 }).addTo(geoLayer);
+
+          const bounds = L.latLngBounds([]);
+          if (ipLatLng) bounds.extend(ipLatLng);
+          bounds.extend([lat, lng]);
+          map.fitBounds(bounds.pad(0.3)); // показать и оценку по IP, и точную точку
+        },
+        err => {
+          appendOutput('\nГеолокация не получена: ' + err.message);
+          if (ipLatLng) map.setView(ipLatLng, 12);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
+    }
+  } catch (e) {
+    appendOutput('\nОшибка: ' + e.message);
+  }
+}
+
+document.getElementById('checkBtn').addEventListener('click', checkNow);
+window.addEventListener('load', () => setTimeout(checkNow, 500)); // автопроверка при загрузке
+</script>
+</body>
+</html>
+
